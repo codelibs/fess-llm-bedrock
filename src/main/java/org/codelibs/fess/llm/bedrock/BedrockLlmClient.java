@@ -982,6 +982,7 @@ public class BedrockLlmClient extends AbstractLlmClient {
             maxTokens = 2048;
             break;
         case "summary":
+        case "searchsummary":
             temperature = 0.3;
             maxTokens = 2048;
             break;

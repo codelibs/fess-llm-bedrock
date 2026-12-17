@@ -98,7 +98,9 @@ Configure the following properties in `fess_config.properties`:
 | `rag.llm.bedrock.concurrency.wait.timeout` | `30000` | Milliseconds a request waits for a concurrency slot |
 
 `<promptType>` is one of `intent`, `evaluation`, `unclear`, `noresults`, `docnotfound`, `direct`,
-`faq`, `answer`, `summary`, `queryregeneration`. Built-in defaults:
+`faq`, `answer`, `summary`, `searchsummary`, `queryregeneration`. `searchsummary` is the AI summary
+(`POST /api/v2/search/summary`) and `summary` is the chat's document summarization.
+Built-in defaults:
 
 | Prompt type | temperature | maxTokens |
 |-------------|-------------|-----------|
@@ -107,7 +109,7 @@ Configure the following properties in `fess_config.properties`:
 | `docnotfound` | 0.7 | 256 |
 | `direct`, `faq` | 0.7 | 1024 |
 | `answer` | 0.5 | 2048 |
-| `summary` | 0.3 | 2048 |
+| `summary`, `searchsummary` | 0.3 | 2048 |
 | `queryregeneration` | 0.3 | 256 |
 
 #### Model-specific parameters
