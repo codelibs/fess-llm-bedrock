@@ -189,7 +189,7 @@ public class BedrockLlmClientTest extends UnitFessTestCase {
     public void test_applyDefaultParams_table() {
         final Object[][] table = { { "intent", 0.1, 256 }, { "evaluation", 0.1, 256 }, { "unclear", 0.7, 512 }, { "noresults", 0.7, 512 },
                 { "docnotfound", 0.7, 256 }, { "direct", 0.7, 1024 }, { "faq", 0.7, 1024 }, { "answer", 0.5, 2048 },
-                { "summary", 0.3, 2048 }, { "queryregeneration", 0.3, 256 } };
+                { "summary", 0.3, 2048 }, { "searchsummary", 0.3, 2048 }, { "queryregeneration", 0.3, 256 } };
         for (final Object[] row : table) {
             final LlmChatRequest request = userRequest("q");
             client.applyDefaultParams(request, (String) row[0]);
@@ -203,6 +203,16 @@ public class BedrockLlmClientTest extends UnitFessTestCase {
         final LlmChatRequest unknown = userRequest("q");
         client.applyDefaultParams(unknown, "unknown");
         assertNull(unknown.getTemperature(), "unknown prompt type gets no default");
+    }
+
+    @Test
+    public void test_applyPromptTypeParams_searchsummaryBuildsTheSameRequestAsSummary() {
+        // "searchsummary" is the prompt type of Fess core's AI summary (POST /api/v2/search/summary).
+        final LlmChatRequest summary = userRequest("q");
+        client.applyPromptTypeParams(summary, "summary");
+        final LlmChatRequest searchSummary = userRequest("q");
+        client.applyPromptTypeParams(searchSummary, "searchsummary");
+        assertEquals(MAPPER.valueToTree(client.buildRequestBody(summary)), MAPPER.valueToTree(client.buildRequestBody(searchSummary)));
     }
 
     @Test
