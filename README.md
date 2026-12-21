@@ -94,6 +94,7 @@ Configure the following properties in `fess_config.properties`:
 | `rag.llm.bedrock.intent.history.max.chars` | `4000` | Maximum history characters passed to the intent prompt |
 | `rag.llm.bedrock.retry.max` | `10` | Maximum HTTP attempts per call (initial attempt plus retries) on `429`, `500`, `502`, `503`, `504` |
 | `rag.llm.bedrock.retry.base.delay.ms` | `2000` | Base delay (ms) of the exponential backoff between attempts |
+| `rag.llm.bedrock.retry.max.delay.ms` | `60000` | Cap (ms) on each single wait between attempts, `Retry-After` included, so a throttled endpoint cannot hold one model call for minutes per retry. A zero, negative or non-numeric value is logged and read as the default |
 | `rag.llm.bedrock.max.concurrent.requests` | `5` | Maximum concurrent requests to Bedrock |
 | `rag.llm.bedrock.concurrency.wait.timeout` | `30000` | Milliseconds a request waits for a concurrency slot |
 
@@ -218,8 +219,9 @@ profile, allow the profile and the foundation models it routes to.
 ### Retries
 
 HTTP `429`, `500`, `502`, `503` and `504` are retried with exponential backoff (+/-20% jitter);
-a `Retry-After` header in seconds takes precedence. A connection that could not be established
-is retried as well; any other I/O failure is not, because the request may already have reached
+a `Retry-After` header in seconds (read as at most 600) takes precedence. Either way, each single
+wait is capped at `rag.llm.bedrock.retry.max.delay.ms` (default 60 seconds). A connection that
+could not be established is retried as well; any other I/O failure is not, because the request may already have reached
 Bedrock. A streamed answer is never retried once its body has started: an exception event inside
 the stream, a dropped connection, or a stream that ends without its `messageStop` event fails the
 request.

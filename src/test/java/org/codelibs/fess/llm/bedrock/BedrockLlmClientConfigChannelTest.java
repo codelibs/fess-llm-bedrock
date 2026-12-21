@@ -74,6 +74,21 @@ public class BedrockLlmClientConfigChannelTest extends UnitFessTestCase {
     }
 
     @Test
+    public void test_retryMaxDelayMs_default() {
+        assertEquals(60000L, new BedrockLlmClient().getRetryMaxDelayMs());
+    }
+
+    @Test
+    public void test_retryMaxDelayMs_readFromTheFessConfigChannel() {
+        System.setProperty("fess.config.rag.llm.bedrock.retry.max.delay.ms", "98765");
+        try {
+            assertEquals(98765L, new BedrockLlmClient().getRetryMaxDelayMs());
+        } finally {
+            System.clearProperty("fess.config.rag.llm.bedrock.retry.max.delay.ms");
+        }
+    }
+
+    @Test
     public void test_systemPropertiesChannelIsNotRead() {
         ComponentUtil.getSystemProperties().setProperty("rag.llm.bedrock.model", "wrong-channel-model");
         try {

@@ -66,6 +66,13 @@ public class BedrockRetryTest extends UnitFessTestCase {
     }
 
     @Test
+    public void test_computeBackoffMs_retryAfterClampAndCapBothApply() {
+        // Retry-After: 3600 is clamped to 600 s by the parser; the smaller of that and the cap wins.
+        assertEquals(60_000L, BedrockRetry.computeBackoffMs(1, 2000L, 60_000L, BedrockRetry.parseRetryAfterSeconds("3600")));
+        assertEquals(600_000L, BedrockRetry.computeBackoffMs(1, 2000L, 3_600_000L, BedrockRetry.parseRetryAfterSeconds("3600")));
+    }
+
+    @Test
     public void test_computeBackoffMs_exponentialWithJitter() {
         for (int i = 0; i < 50; i++) {
             final long first = BedrockRetry.computeBackoffMs(1, 1000L, Long.MAX_VALUE, -1L);
