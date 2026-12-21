@@ -240,7 +240,7 @@ public class BedrockLlmClient extends AbstractLlmClient {
      *
      * <p>At the defaults ({@code retry.max} 10, base delay 2 s) the waits of one call add up to
      * {@code 2 + 4 + 8 + 16 + 32 + 4 * 60 = 302} seconds at most (plus the jitter of the uncapped
-     * ones); a {@code Retry-After} on every attempt gives {@code 9 * 60 = 540} seconds.
+     * ones); a {@code Retry-After} of 60 seconds or more on every attempt gives {@code 9 * 60 = 540} seconds.
      *
      * @return {@code rag.llm.bedrock.retry.max.delay.ms} (default 60000), always {@code > 0}.
      */
