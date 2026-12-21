@@ -117,6 +117,7 @@ public class BedrockLlmClientTest extends UnitFessTestCase {
         assertEquals(60, client.getAvailabilityCheckInterval());
         assertEquals(10, client.getRetryMaxAttempts());
         assertEquals(2000L, client.getRetryBaseDelayMs());
+        assertEquals(60000L, client.getRetryMaxDelayMs());
         assertTrue(client.isTemperatureEnabled());
         assertEquals(16000, client.getContextMaxChars("answer"));
         assertEquals(16000, client.getContextMaxChars("summary"));
@@ -543,6 +544,128 @@ public class BedrockLlmClientTest extends UnitFessTestCase {
         }
         assertEquals(3, calls.get());
         assertEquals(List.of(1, 2), attempts);
+    }
+
+    // --- retry wait cap ---
+
+    @Test
+    public void test_getRetryMaxDelayMs_readsConfiguredSmallerAndLargerValues() {
+        client.set("retry.max.delay.ms", "5000");
+        assertEquals(5000L, client.getRetryMaxDelayMs());
+        client.set("retry.max.delay.ms", "300000");
+        assertEquals(300000L, client.getRetryMaxDelayMs());
+        assertTrue(capture.warnings().isEmpty());
+    }
+
+    @Test
+    public void test_getRetryMaxDelayMs_invalidValueFallsBackToDefaultWithWarn() {
+        // A cap of 0 or less would clamp every wait to nothing and silently disable backoff.
+        for (final String value : new String[] { "0", "-5", "soon" }) {
+            client.set("retry.max.delay.ms", value);
+            assertEquals(value, 60000L, client.getRetryMaxDelayMs());
+        }
+        assertEquals(3, capture.warnings().stream().filter(m -> m.contains("retry.max.delay.ms")).count());
+        client.set("retry.max.delay.ms", "");
+        assertEquals("a blank value is unset", 60000L, client.getRetryMaxDelayMs());
+        assertEquals(3, capture.warnings().size());
+    }
+
+    @Test
+    public void test_executeWithRetry_capsEveryBackoffAtMaxDelay() throws Exception {
+        // base=1000ms: the uncapped waits are about 1 s, 2 s and 4 s (+/-200ms jitter), always
+        // far above the 50ms cap, so the clamp is deterministic.
+        client.set("retry.max", "4").set("retry.base.delay.ms", "1000").set("retry.max.delay.ms", "50");
+        for (final int status : new int[] { 429, 503 }) {
+            final List<Long> sleeps = new ArrayList<>();
+            try {
+                client.executeWithRetry("test", () -> {
+                    throw new org.codelibs.fess.bedrock.BedrockRetry.RetryableHttpException(status, "retry me", -1L);
+                }, sleepRecorder(sleeps));
+                fail("expected LlmException");
+            } catch (final LlmException e) {
+                assertEquals(status == 429 ? LlmException.ERROR_RATE_LIMIT : LlmException.ERROR_SERVICE_UNAVAILABLE, e.getErrorCode());
+            }
+            assertEquals("status " + status, List.of(50L, 50L, 50L), sleeps);
+        }
+    }
+
+    @Test
+    public void test_executeWithRetry_capsHonoredRetryAfterAtMaxDelay() throws Exception {
+        // Retry-After: 5 is 5000ms; the 50ms cap applies on top. That the parser's own 600 s clamp
+        // and the cap combine as a minimum is pinned in BedrockRetryTest.
+        client.set("retry.max", "2").set("retry.base.delay.ms", "0").set("retry.max.delay.ms", "50");
+        final List<Long> sleeps = new ArrayList<>();
+        try {
+            client.executeWithRetry("test", () -> {
+                throw new org.codelibs.fess.bedrock.BedrockRetry.RetryableHttpException(429, "slow down", 5L);
+            }, sleepRecorder(sleeps));
+            fail("expected LlmException");
+        } catch (final LlmException e) {
+            assertEquals(LlmException.ERROR_RATE_LIMIT, e.getErrorCode());
+        }
+        assertEquals(List.of(50L), sleeps);
+    }
+
+    @Test
+    public void test_executeWithRetry_capsConnectFailureBackoff() throws Exception {
+        client.set("retry.max", "3").set("retry.base.delay.ms", "1000").set("retry.max.delay.ms", "50");
+        final List<Long> sleeps = new ArrayList<>();
+        try {
+            client.executeWithRetry("test", () -> {
+                throw new java.net.ConnectException("refused");
+            }, sleepRecorder(sleeps));
+            fail("expected IOException");
+        } catch (final java.net.ConnectException expected) {
+            // the last connect failure is rethrown
+        }
+        assertEquals(List.of(50L, 50L), sleeps);
+    }
+
+    @Test
+    public void test_executeWithRetry_capLargerThanDelayLeavesBackoffUnchanged() throws Exception {
+        // base=100ms: attempt 1 waits 100ms +/-20ms, attempt 2 waits 200ms +/-20ms; both are well
+        // below the 5000ms cap.
+        client.set("retry.max", "3").set("retry.base.delay.ms", "100").set("retry.max.delay.ms", "5000");
+        final List<Long> sleeps = new ArrayList<>();
+        try {
+            client.executeWithRetry("test", () -> {
+                throw new org.codelibs.fess.bedrock.BedrockRetry.RetryableHttpException(503, "busy", -1L);
+            }, sleepRecorder(sleeps));
+            fail("expected LlmException");
+        } catch (final LlmException e) {
+            assertEquals(LlmException.ERROR_SERVICE_UNAVAILABLE, e.getErrorCode());
+        }
+        assertEquals(2, sleeps.size());
+        assertTrue("first wait should stay near 100ms but was " + sleeps.get(0), sleeps.get(0) >= 80L && sleeps.get(0) <= 120L);
+        assertTrue("second wait should stay near 200ms but was " + sleeps.get(1), sleeps.get(1) >= 180L && sleeps.get(1) <= 220L);
+    }
+
+    @Test
+    public void test_chat_retryAfterIsCappedAtConfiguredMaxDelay() {
+        // The server asks for 3 s; the 30ms cap must win, end to end through chat().
+        mockServer.enqueue(bedrockError(429, "ThrottlingException", "Too many requests").setHeader("Retry-After", "3"));
+        mockServer.enqueue(json(200, CONVERSE_OK));
+        client.set("api.key", TestableBedrockLlmClient.API_KEY).set("retry.max.delay.ms", "30").endpoint(mockEndpoint());
+        assertEquals("Hello from Nova", client.chat(userRequest("Hi")).getContent());
+        assertEquals(2, mockServer.getRequestCount());
+        assertTrue(capture.infos()
+                .stream()
+                .anyMatch(m -> m.contains("chat retrying") && m.contains("status=429") && m.endsWith("sleepMs=30")));
+    }
+
+    private static LlmStreamCallback sleepRecorder(final List<Long> sleeps) {
+        return new LlmStreamCallback() {
+            @Override
+            public void onChunk(final String chunk, final boolean done) {
+                // not used
+            }
+
+            @Override
+            public void onRetry(final String operation, final int attempt, final int maxAttempts, final long sleepMs,
+                    final Throwable cause) {
+                sleeps.add(sleepMs);
+            }
+        };
     }
 
     // --- availability ---

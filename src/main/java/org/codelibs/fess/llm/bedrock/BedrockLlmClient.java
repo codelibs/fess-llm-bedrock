@@ -82,6 +82,9 @@ public class BedrockLlmClient extends AbstractLlmClient {
     /** Key suffix of the switch that stops {@code temperature} from being sent. */
     protected static final String CONFIG_TEMPERATURE_ENABLED = "temperature.enabled";
 
+    /** Default cap on one backoff sleep, in line with the other LLM and embedding plugins. */
+    static final long DEFAULT_MAX_BACKOFF_MS = 60_000L;
+
     /** Extra-param key carrying a per-prompt-type {@code additionalModelRequestFields} value. */
     static final String EXTRA_ADDITIONAL_FIELDS = "bedrock.additional.model.request.fields";
 
@@ -227,6 +230,36 @@ public class BedrockLlmClient extends AbstractLlmClient {
             logger.warn("[LLM:BEDROCK] Invalid {}.retry.base.delay.ms value: '{}'. Using 2000.", getConfigPrefix(), value);
             return 2000L;
         }
+    }
+
+    /**
+     * Cap on one backoff sleep, {@code Retry-After} included, so a throttled endpoint cannot hold
+     * one model call for minutes per retry. The {@code 600} s clamp of {@code Retry-After} stays;
+     * the shorter of the two applies. A non-positive or unparseable value is reported and read as
+     * the default, because a cap of {@code 0} would remove the backoff.
+     *
+     * <p>At the defaults ({@code retry.max} 10, base delay 2 s) the waits of one call add up to
+     * {@code 2 + 4 + 8 + 16 + 32 + 4 * 60 = 302} seconds at most (plus the jitter of the uncapped
+     * ones); a {@code Retry-After} of 60 seconds or more on every attempt gives {@code 9 * 60 = 540} seconds.
+     *
+     * @return {@code rag.llm.bedrock.retry.max.delay.ms} (default 60000), always {@code > 0}.
+     */
+    protected long getRetryMaxDelayMs() {
+        final String value = getConfigString("retry.max.delay.ms", null);
+        if (value == null || value.isBlank()) {
+            return DEFAULT_MAX_BACKOFF_MS;
+        }
+        try {
+            final long parsed = Long.parseLong(value.trim());
+            if (parsed > 0L) {
+                return parsed;
+            }
+        } catch (final NumberFormatException e) {
+            // reported below
+        }
+        logger.warn("[LLM:BEDROCK] Invalid {}.retry.max.delay.ms value: '{}'. Using default {}.", getConfigPrefix(), value,
+                DEFAULT_MAX_BACKOFF_MS);
+        return DEFAULT_MAX_BACKOFF_MS;
     }
 
     /**
@@ -1005,7 +1038,8 @@ public class BedrockLlmClient extends AbstractLlmClient {
      * Executes {@code call}, retrying a retryable HTTP status and an I/O failure that happened
      * before the request reached Bedrock (see {@link BedrockRetry#isConnectFailure(IOException)}).
      * Any other {@link IOException} and every {@link RuntimeException} propagate at once. A
-     * {@code Retry-After} hint overrides the exponential backoff.
+     * {@code Retry-After} hint overrides the exponential backoff, and every wait, whichever way it
+     * was computed, is capped at {@link #getRetryMaxDelayMs()}.
      *
      * @param operation log label.
      * @param call one attempt.
@@ -1018,6 +1052,7 @@ public class BedrockLlmClient extends AbstractLlmClient {
             throws IOException {
         final int maxAttempts = Math.max(1, getRetryMaxAttempts());
         final long baseDelay = Math.max(0L, getRetryBaseDelayMs());
+        final long maxDelay = getRetryMaxDelayMs();
         for (int attempt = 1;; attempt++) {
             try {
                 return call.call();
@@ -1029,13 +1064,13 @@ public class BedrockLlmClient extends AbstractLlmClient {
                             exhaustedErrorCode(e.statusCode), e);
                 }
                 sleepBackoff(operation, attempt, maxAttempts,
-                        BedrockRetry.computeBackoffMs(attempt, baseDelay, Long.MAX_VALUE, e.retryAfterSeconds), "status=" + e.statusCode, e,
+                        BedrockRetry.computeBackoffMs(attempt, baseDelay, maxDelay, e.retryAfterSeconds), "status=" + e.statusCode, e,
                         callback);
             } catch (final IOException e) {
                 if (attempt >= maxAttempts || !BedrockRetry.isConnectFailure(e)) {
                     throw e;
                 }
-                sleepBackoff(operation, attempt, maxAttempts, BedrockRetry.computeBackoffMs(attempt, baseDelay, Long.MAX_VALUE, -1L),
+                sleepBackoff(operation, attempt, maxAttempts, BedrockRetry.computeBackoffMs(attempt, baseDelay, maxDelay, -1L),
                         "exception=" + e.getClass().getSimpleName(), e, callback);
             }
         }
