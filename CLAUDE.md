@@ -91,7 +91,7 @@ other test classes replace the reads with a map and would not notice a channel c
 ### Retries
 
 `BedrockLlmClient#executeWithRetry` retries `429`, `500`, `502`, `503`, `504` and a connect-time
-`IOException`, up to `rag.llm.bedrock.retry.max` attempts in total per call (default `10`), through
+`IOException`, up to `rag.llm.bedrock.retry.max` attempts in total per call (default `3`), through
 `BedrockRetry.computeBackoffMs`: `Retry-After` (parsed, clamped to `600` s) when positive, else
 `retry.base.delay.ms` (default `2000`) doubling per attempt with +/-20% jitter. Every wait is then
 clamped to `rag.llm.bedrock.retry.max.delay.ms` (default `60000`; a zero, negative or non-numeric
@@ -99,13 +99,11 @@ value is WARNed and read as the default, see `getRetryMaxDelayMs`), so the short
 `Retry-After` and the cap applies and the `600` s clamp only matters when an operator raises the cap
 above 10 minutes.
 
-**Worst-case retry budget:** at default settings (10 attempts, 2 s base, 60 s cap) the sum of waits
-is `2 + 4 + 8 + 16 + 32 + 4 x 60 = 302 s ~ 5 min` across the 9 retries before the 10th attempt (the
-6th wait, `64 s`, is the first one clamped). With a `Retry-After` of 60 s or more on every attempt it
-is `9 x 60 s = 9 min`. Before the cap those figures were `2 + 4 + ... + 512 = 1022 s ~ 17 min` and
-`9 x 600 s = 90 min`. These are waits only; each attempt also takes up to `rag.llm.bedrock.timeout`.
-The cap bounds one model call, and a RAG chat makes several in sequence (intent, evaluation, answer).
-Tune `retry.max` (or `retry.max.delay.ms`) down for tighter latency bounds. The embedding client has
+**Worst-case retry budget:** at default settings (3 attempts, 2 s base) the sum of waits is
+`2 + 4 = 6 s` (plus jitter) across the 2 retries, or `2 x 60 s = 2 min` with a `Retry-After` of 60 s
+or more on every attempt. These are waits only; each attempt also takes up to
+`rag.llm.bedrock.timeout`. A RAG chat makes several model calls in sequence (intent, evaluation,
+answer). Raise `retry.max` to ride out longer outages. The embedding client has
 its own key, `content_chunker.embedding.bedrock.retry.max.delay.ms`.
 
 ### Streaming
