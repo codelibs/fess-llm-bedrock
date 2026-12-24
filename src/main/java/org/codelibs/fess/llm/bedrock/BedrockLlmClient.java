@@ -17,6 +17,7 @@ package org.codelibs.fess.llm.bedrock;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.apache.hc.client5.http.ConnectTimeoutException;
 import org.apache.hc.client5.http.classic.methods.HttpPost;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.ContentType;
@@ -521,7 +523,7 @@ public class BedrockLlmClient extends AbstractLlmClient {
             throw e;
         } catch (final Exception e) {
             logger.warn("[LLM:BEDROCK] Failed to call Bedrock API. url={}, error={}", maskedUrl, e.getMessage(), e);
-            throw new LlmException("Failed to call Bedrock API", LlmException.ERROR_CONNECTION, e);
+            throw new LlmException("Failed to call Bedrock API", transportErrorCode(e), e);
         }
     }
 
@@ -574,7 +576,7 @@ public class BedrockLlmClient extends AbstractLlmClient {
                     } catch (final IOException e) {
                         logger.warn("[LLM:BEDROCK] Stream interrupted after the response body started. url={}, error={}", maskedUrl,
                                 e.getMessage(), e);
-                        throw new LlmException("Bedrock stream was interrupted", LlmException.ERROR_CONNECTION, e);
+                        throw new LlmException("Bedrock stream was interrupted", transportErrorCode(e), e);
                     }
                     return null;
                 }
@@ -582,11 +584,11 @@ public class BedrockLlmClient extends AbstractLlmClient {
         } catch (final LlmException e) {
             callback.onError(e);
             throw e;
-        } catch (final IOException | RuntimeException e) {
-            // RuntimeException covers a callback that throws (e.g. the client went away) and
-            // unexpected runtime errors; the callback is notified before the failure propagates.
+        } catch (final IOException | IllegalArgumentException e) {
+            // IllegalArgumentException is an endpoint no request can be built from. Other runtime exceptions,
+            // such as the one the callback throws when the client disconnected, propagate unchanged.
             logger.warn("[LLM:BEDROCK] Failed to stream from Bedrock API. url={}, error={}", maskedUrl, e.getMessage(), e);
-            final LlmException llmException = new LlmException("Failed to stream from Bedrock API", LlmException.ERROR_CONNECTION, e);
+            final LlmException llmException = new LlmException("Failed to stream from Bedrock API", transportErrorCode(e), e);
             callback.onError(llmException);
             throw llmException;
         }
@@ -1104,5 +1106,25 @@ public class BedrockLlmClient extends AbstractLlmClient {
             Thread.currentThread().interrupt();
             throw new IOException("Retry interrupted", ie);
         }
+    }
+
+    /**
+     * Returns the error code of a call that failed in transport: {@code timeout} when the failure, or one of
+     * its causes, is a timeout, {@code connection_error} otherwise (DNS, TCP, TLS, dropped connection).
+     *
+     * @param e the failure.
+     * @return the {@link LlmException} error code.
+     */
+    static String transportErrorCode(final Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            // SocketTimeoutException is an InterruptedIOException; HttpClient's connect timeout is listed for clarity
+            if (t instanceof InterruptedIOException || t instanceof ConnectTimeoutException) {
+                return LlmException.ERROR_TIMEOUT;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return LlmException.ERROR_CONNECTION;
     }
 }
