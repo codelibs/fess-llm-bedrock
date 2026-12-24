@@ -482,9 +482,24 @@ public class BedrockLlmClientTest extends UnitFessTestCase {
             client.chat(userRequest("Hi"));
             fail("expected LlmException");
         } catch (final LlmException e) {
-            assertEquals(LlmException.ERROR_CONNECTION, e.getErrorCode());
+            assertEquals(LlmException.ERROR_TIMEOUT, e.getErrorCode());
         }
         assertEquals(1, mockServer.getRequestCount());
+    }
+
+    @Test
+    public void test_streamChat_readTimeoutMidStreamIsReportedAsTimeout() {
+        // the headers arrive, the body does not within the response timeout
+        mockServer.enqueue(new MockResponse().setHeader("Content-Type", "application/vnd.amazon.eventstream")
+                .setBody("x")
+                .setBodyDelay(3, java.util.concurrent.TimeUnit.SECONDS));
+        client.set("api.key", TestableBedrockLlmClient.API_KEY).set("timeout", "500").endpoint(mockEndpoint());
+        try {
+            client.streamChat(userRequest("Hi"), (content, done) -> {});
+            fail("expected LlmException");
+        } catch (final LlmException e) {
+            assertEquals(LlmException.ERROR_TIMEOUT, e.getErrorCode());
+        }
     }
 
     @Test

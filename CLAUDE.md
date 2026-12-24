@@ -115,7 +115,7 @@ Retry happens only until the response status is known. Once the body flows, noth
 throttling -> `rate_limit`, serviceUnavailable -> `service_unavailable`, validation ->
 `context_length_exceeded` when the message says the input is too long, else `invalid_response`,
 others -> `unknown`), an `error` frame, a corrupt frame (`invalid_response`), a read failure
-(`connection_error`) or a body without `messageStop` (`invalid_response`) fails the call. When
+(`timeout` for a read timeout, else `connection_error`) or a body without `messageStop` (`invalid_response`) fails the call. When
 reading stops early the request is cancelled before the body is closed. A failure of the call reaches
 `onError` before its `LlmException` propagates; a runtime exception thrown by the callback (e.g. the
 client disconnected) propagates unchanged, without `onError`. `onChunk("", true)` is sent only after
