@@ -42,6 +42,7 @@ import org.codelibs.fess.bedrock.BedrockErrorBody;
 import org.codelibs.fess.bedrock.BedrockRetry;
 import org.codelibs.fess.embedding.AbstractEmbeddingClient;
 import org.codelibs.fess.embedding.EmbeddingException;
+import org.codelibs.fess.embedding.RetryableEmbeddingException;
 import org.codelibs.fess.util.CredentialUrlUtil;
 
 import tools.jackson.core.JacksonException;
@@ -549,6 +550,11 @@ public class BedrockEmbeddingClient extends AbstractEmbeddingClient {
             throw e;
         } catch (final Exception e) {
             logger.warn("[Embedding:BEDROCK] Failed to call Bedrock embed API. url={}, error={}", maskedUrl, e.getMessage(), e);
+            // An I/O failure (refused, closed without a response, timed out, retries exhausted) says nothing
+            // about the texts, so the chunk job must leave the documents pending.
+            if (e instanceof IOException) {
+                throw new RetryableEmbeddingException("Failed to call Bedrock embed API", e);
+            }
             throw new EmbeddingException("Failed to call Bedrock embed API", e);
         }
     }
@@ -570,7 +576,7 @@ public class BedrockEmbeddingClient extends AbstractEmbeddingClient {
         } catch (final RuntimeException e) {
             logger.warn("[Embedding:BEDROCK] AWS credentials could not be resolved. Set {}.api.key, or provide AWS credentials "
                     + "(environment variables, profile, or an instance/task role). error={}", getConfigPrefix(), e.getMessage());
-            throw new EmbeddingException("AWS credentials could not be resolved for Bedrock", e);
+            throw new RetryableEmbeddingException("AWS credentials could not be resolved for Bedrock", e);
         }
         return post;
     }
@@ -593,7 +599,13 @@ public class BedrockEmbeddingClient extends AbstractEmbeddingClient {
             return new BedrockRetry.RetryableHttpException(statusCode, response.getReasonPhrase(),
                     BedrockRetry.parseRetryAfterSeconds(retryAfter != null ? retryAfter.getValue() : null));
         }
-        return new EmbeddingException("Bedrock API error: " + statusCode + " " + response.getReasonPhrase() + " (" + rendered + ")");
+        final String message = "Bedrock API error: " + statusCode + " " + response.getReasonPhrase() + " (" + rendered + ")";
+        // Bad or expired credentials and no access to the model (403, 401 from a gateway) or an unknown
+        // model (404) reject the caller, not the texts, which can be embedded once that is fixed.
+        if (statusCode == 401 || statusCode == 403 || statusCode == 404) {
+            return new RetryableEmbeddingException(message);
+        }
+        return new EmbeddingException(message);
     }
 
     /**
@@ -617,7 +629,7 @@ public class BedrockEmbeddingClient extends AbstractEmbeddingClient {
                 if (attempt >= maxAttempts) {
                     logger.warn("[Embedding:BEDROCK] {} retry exhausted. attempts={}, lastStatus={}, retryAfter={}s", operation, attempt,
                             e.statusCode, e.retryAfterSeconds);
-                    throw new EmbeddingException("Bedrock API retryable error: " + e.statusCode + " " + e.reason, e);
+                    throw new RetryableEmbeddingException("Bedrock API retryable error: " + e.statusCode + " " + e.reason, e);
                 }
                 sleep(operation, attempt, maxAttempts, BedrockRetry.computeBackoffMs(attempt, baseDelay, maxDelay, e.retryAfterSeconds),
                         "status=" + e.statusCode);

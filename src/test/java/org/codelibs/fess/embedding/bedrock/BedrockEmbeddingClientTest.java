@@ -19,9 +19,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.apache.hc.core5.http.NoHttpResponseException;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.core.config.Configurator;
 import org.codelibs.fess.embedding.EmbeddingException;
+import org.codelibs.fess.embedding.RetryableEmbeddingException;
 import org.codelibs.fess.embedding.bedrock.BedrockEmbeddingClient.ModelFamily;
 import org.codelibs.fess.unit.LogCapturingAppender;
 import org.codelibs.fess.unit.UnitFessTestCase;
@@ -31,6 +33,7 @@ import org.junit.jupiter.api.TestInfo;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
+import okhttp3.mockwebserver.SocketPolicy;
 import software.amazon.awssdk.auth.credentials.AwsCredentials;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import tools.jackson.databind.JsonNode;
@@ -339,8 +342,49 @@ public class BedrockEmbeddingClientTest extends UnitFessTestCase {
             assertTrue(e.getMessage(), e.getMessage().contains("400"));
             assertTrue(e.getMessage(), e.getMessage().contains("type=ValidationException"));
             assertTrue(e.getMessage(), e.getMessage().contains("expected maxLength: 2048"));
+            assertFalse("a rejected input stays a document failure", e instanceof RetryableEmbeddingException);
         }
         assertEquals(1, mockServer.getRequestCount());
+    }
+
+    @Test
+    public void test_connectionClosedWithoutResponseIsRetryable() {
+        mockServer.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST));
+        client.set("api.key", TestableBedrockEmbeddingClient.API_KEY).endpoint(mockEndpoint());
+        try {
+            client.embedDocuments(List.of("x"));
+            fail("expected RetryableEmbeddingException");
+        } catch (final RetryableEmbeddingException e) {
+            assertTrue("unexpected cause: " + e.getCause(), e.getCause() instanceof NoHttpResponseException);
+        }
+        assertEquals("the request may have been billed, so it is not resent", 1, mockServer.getRequestCount());
+    }
+
+    @Test
+    public void test_rejectedCallerOrModelIsRetryable() {
+        client.set("api.key", TestableBedrockEmbeddingClient.API_KEY).endpoint(mockEndpoint());
+        for (final int status : new int[] { 401, 403, 404 }) {
+            mockServer.enqueue(new MockResponse().setResponseCode(status).setBody("{\"message\":\"denied\"}"));
+            try {
+                client.embedDocuments(List.of("x"));
+                fail("expected RetryableEmbeddingException on " + status);
+            } catch (final RetryableEmbeddingException e) {
+                assertTrue(e.getMessage(), e.getMessage().contains(String.valueOf(status)));
+            }
+        }
+        assertEquals("a rejection is not retried", 3, mockServer.getRequestCount());
+    }
+
+    @Test
+    public void test_unresolvableCredentialsAreRetryable() {
+        client.unresolvableCredentials().endpoint(mockEndpoint());
+        try {
+            client.embedDocuments(List.of("x"));
+            fail("expected RetryableEmbeddingException");
+        } catch (final RetryableEmbeddingException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("credentials"));
+        }
+        assertEquals(0, mockServer.getRequestCount());
     }
 
     @Test
@@ -355,8 +399,8 @@ public class BedrockEmbeddingClientTest extends UnitFessTestCase {
         mockServer.enqueue(new MockResponse().setResponseCode(429).setBody("{\"message\":\"slow down\"}"));
         try {
             client.embedDocuments(List.of("x"));
-            fail("expected EmbeddingException");
-        } catch (final EmbeddingException e) {
+            fail("expected RetryableEmbeddingException");
+        } catch (final RetryableEmbeddingException e) {
             assertTrue(e.getMessage(), e.getMessage().contains("429"));
         }
         assertTrue(capture.warnings().stream().anyMatch(m -> m.contains("embed retry exhausted") && m.contains("lastStatus=429")));
