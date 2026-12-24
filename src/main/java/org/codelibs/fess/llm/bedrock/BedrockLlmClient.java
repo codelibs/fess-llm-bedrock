@@ -582,9 +582,9 @@ public class BedrockLlmClient extends AbstractLlmClient {
         } catch (final LlmException e) {
             callback.onError(e);
             throw e;
-        } catch (final IOException | RuntimeException e) {
-            // RuntimeException covers a callback that throws (e.g. the client went away) and
-            // unexpected runtime errors; the callback is notified before the failure propagates.
+        } catch (final IOException | IllegalArgumentException e) {
+            // IllegalArgumentException is an endpoint no request can be built from. Other runtime exceptions,
+            // such as the one the callback throws when the client disconnected, propagate unchanged.
             logger.warn("[LLM:BEDROCK] Failed to stream from Bedrock API. url={}, error={}", maskedUrl, e.getMessage(), e);
             final LlmException llmException = new LlmException("Failed to stream from Bedrock API", LlmException.ERROR_CONNECTION, e);
             callback.onError(llmException);

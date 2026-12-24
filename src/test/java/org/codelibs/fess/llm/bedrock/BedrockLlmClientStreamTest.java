@@ -283,17 +283,20 @@ public class BedrockLlmClientStreamTest extends UnitFessTestCase {
     }
 
     @Test
-    public void test_streamChat_callbackFailureCancelsAndReportsOnError() {
+    public void test_streamChat_callbackFailurePropagatesUnchanged() {
+        // The callback throws to stop the stream, e.g. when the client disconnected. Wrapping that in an
+        // LlmException would report a cancelled request as a connection error.
         final EventStreamFrames frames = new EventStreamFrames().start();
         for (int i = 0; i < 50; i++) {
             frames.text("chunk-" + i);
         }
         mockServer.enqueue(eventStream(frames.stop("end_turn")));
+        final IllegalStateException abort = new IllegalStateException("client went away");
         final List<Throwable> errors = new ArrayList<>();
         final LlmStreamCallback failing = new LlmStreamCallback() {
             @Override
             public void onChunk(final String chunk, final boolean done) {
-                throw new IllegalStateException("client went away");
+                throw abort;
             }
 
             @Override
@@ -303,12 +306,18 @@ public class BedrockLlmClientStreamTest extends UnitFessTestCase {
         };
         try {
             client.streamChat(new LlmChatRequest().addUserMessage("Hi"), failing);
-            fail("expected LlmException");
-        } catch (final LlmException e) {
-            assertEquals(LlmException.ERROR_CONNECTION, e.getErrorCode());
-            assertEquals(1, errors.size());
-            assertTrue(e.getCause() instanceof IllegalStateException);
+            fail("expected the callback's exception");
+        } catch (final IllegalStateException e) {
+            assertSame(abort, e);
         }
+        assertTrue(errors.isEmpty());
+    }
+
+    @Test
+    public void test_streamChat_malformedEndpointIsConnectionError() {
+        client.set("endpoint", "https://bedrock.example.com/a b");
+        assertEquals(LlmException.ERROR_CONNECTION, streamExpectingFailure(new Recorder()).getErrorCode());
+        assertEquals(0, mockServer.getRequestCount());
     }
 
     @Test
@@ -329,9 +338,9 @@ public class BedrockLlmClientStreamTest extends UnitFessTestCase {
             client.streamChat(new LlmChatRequest().addUserMessage("Hi"), (chunk, done) -> {
                 throw abort;
             });
-            fail("expected LlmException");
-        } catch (final LlmException e) {
-            assertSame(abort, e.getCause());
+            fail("expected the callback's exception");
+        } catch (final IllegalStateException e) {
+            assertSame(abort, e);
         }
         final long elapsed = System.currentTimeMillis() - start;
         assertTrue("streamChat kept reading the abandoned stream for " + elapsed + "ms", elapsed < 3000);
