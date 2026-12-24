@@ -79,9 +79,10 @@ other test classes replace the reads with a map and would not notice a channel c
 
 - System messages become `system`; user and assistant messages become `messages`. Converse rejects
   a conversation that starts with an assistant message, two consecutive messages of one role, or a
-  blank text block, and Fess history can produce all three, so `buildMessages` drops leading
-  assistant messages, merges consecutive same-role messages into one message with several text
-  blocks, and skips blank messages.
+  blank text block, and Fess history can produce all three (the answer phase history of the default
+  `smart_summary` mode has assistant messages only), so `buildMessages` puts a `Conversation so
+  far:` user turn in front of a leading assistant message, merges consecutive same-role messages
+  into one message with several text blocks, and skips blank messages.
 - `inferenceConfig.maxTokens` / `temperature`; `temperature.enabled=false` keeps temperature out.
 - `additionalModelRequestFields` from `<promptType>.additional.model.request.fields` (replaces) or
   `additional.model.request.fields`. A non-object or invalid value WARNs every time and is not sent.
