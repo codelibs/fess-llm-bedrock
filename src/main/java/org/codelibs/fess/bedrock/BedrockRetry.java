@@ -21,6 +21,7 @@ import java.net.UnknownHostException;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.apache.hc.client5.http.ConnectTimeoutException;
+import org.codelibs.fess.exception.FessSystemException;
 
 /**
  * Shared retry vocabulary for the Bedrock clients in this plugin: which HTTP statuses are worth
@@ -120,7 +121,7 @@ public final class BedrockRetry {
      * Signal raised by a call body when the response status is retryable. Caught by each client's
      * {@code executeWithRetry}; never escapes a client.
      */
-    public static final class RetryableHttpException extends RuntimeException {
+    public static final class RetryableHttpException extends FessSystemException {
         private static final long serialVersionUID = 1L;
 
         /** The HTTP status code that triggered the retry. */

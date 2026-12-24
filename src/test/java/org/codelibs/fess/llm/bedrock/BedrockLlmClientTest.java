@@ -115,7 +115,7 @@ public class BedrockLlmClientTest extends UnitFessTestCase {
         assertEquals("", client.getApiKey());
         assertEquals(120000, client.getTimeout());
         assertEquals(60, client.getAvailabilityCheckInterval());
-        assertEquals(10, client.getRetryMaxAttempts());
+        assertEquals(3, client.getRetryMaxAttempts());
         assertEquals(2000L, client.getRetryBaseDelayMs());
         assertEquals(60000L, client.getRetryMaxDelayMs());
         assertTrue(client.isTemperatureEnabled());

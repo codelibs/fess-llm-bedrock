@@ -92,7 +92,7 @@ Configure the following properties in `fess_config.properties`:
 | `rag.llm.bedrock.history.assistant.summary.max.chars` | `800` | Maximum characters kept from each assistant summary |
 | `rag.llm.bedrock.intent.history.max.messages` | `8` | Maximum history messages passed to the intent prompt |
 | `rag.llm.bedrock.intent.history.max.chars` | `4000` | Maximum history characters passed to the intent prompt |
-| `rag.llm.bedrock.retry.max` | `10` | Maximum HTTP attempts per call (initial attempt plus retries) on `429`, `500`, `502`, `503`, `504` |
+| `rag.llm.bedrock.retry.max` | `3` | Maximum HTTP attempts per call (initial attempt plus retries) on `429`, `500`, `502`, `503`, `504` |
 | `rag.llm.bedrock.retry.base.delay.ms` | `2000` | Base delay (ms) of the exponential backoff between attempts |
 | `rag.llm.bedrock.retry.max.delay.ms` | `60000` | Cap (ms) on each single wait between attempts, `Retry-After` included, so a throttled endpoint cannot hold one model call for minutes per retry. A zero, negative or non-numeric value is logged and read as the default |
 | `rag.llm.bedrock.max.concurrent.requests` | `5` | Maximum concurrent requests to Bedrock |

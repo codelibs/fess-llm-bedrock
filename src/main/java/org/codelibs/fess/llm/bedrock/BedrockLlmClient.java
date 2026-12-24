@@ -208,10 +208,10 @@ public class BedrockLlmClient extends AbstractLlmClient {
     /**
      * Maximum attempts (initial call plus retries) for one HTTP call.
      *
-     * @return {@code rag.llm.bedrock.retry.max} (default 10).
+     * @return {@code rag.llm.bedrock.retry.max} (default 3).
      */
     protected int getRetryMaxAttempts() {
-        return getConfigInt("retry.max", 10);
+        return getConfigInt("retry.max", 3);
     }
 
     /**
@@ -238,9 +238,9 @@ public class BedrockLlmClient extends AbstractLlmClient {
      * the shorter of the two applies. A non-positive or unparseable value is reported and read as
      * the default, because a cap of {@code 0} would remove the backoff.
      *
-     * <p>At the defaults ({@code retry.max} 10, base delay 2 s) the waits of one call add up to
-     * {@code 2 + 4 + 8 + 16 + 32 + 4 * 60 = 302} seconds at most (plus the jitter of the uncapped
-     * ones); a {@code Retry-After} of 60 seconds or more on every attempt gives {@code 9 * 60 = 540} seconds.
+     * <p>At the defaults ({@code retry.max} 3, base delay 2 s) the waits of one call add up to
+     * {@code 2 + 4 = 6} seconds plus jitter; a {@code Retry-After} of 60 seconds or more on every
+     * attempt gives {@code 2 * 60 = 120} seconds.
      *
      * @return {@code rag.llm.bedrock.retry.max.delay.ms} (default 60000), always {@code > 0}.
      */
