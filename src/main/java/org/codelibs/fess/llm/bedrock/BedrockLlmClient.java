@@ -98,6 +98,9 @@ public class BedrockLlmClient extends AbstractLlmClient {
 
     private static final String ROLE_ASSISTANT = "assistant";
 
+    /** Text of the user turn put in front of history that starts with an assistant message. */
+    private static final String HISTORY_OPENING_TEXT = "Conversation so far:";
+
     private BedrockAuth auth;
 
     /**
@@ -886,10 +889,12 @@ public class BedrockLlmClient extends AbstractLlmClient {
      * Converts the user and assistant messages to Converse {@code messages}. Converse rejects a
      * conversation that does not start with a user message, that has two consecutive messages of
      * the same role, or that has a blank text block, and Fess history can produce all three (the
-     * intent prompt keeps the last N history messages, which can start on an assistant turn). So:
-     * blank messages are skipped, leading assistant messages are dropped, and consecutive messages
-     * of one role are merged into one message with several text blocks. A role other than
-     * {@code assistant} is sent as {@code user}.
+     * answer phase history of the default {@code smart_summary} mode has assistant messages only,
+     * and the intent prompt keeps the last N history messages, which can start on an assistant
+     * turn). So: blank messages are skipped, a user message holding
+     * {@value #HISTORY_OPENING_TEXT} is put in front of a leading assistant message so that the
+     * history is kept, and consecutive messages of one role are merged into one message with
+     * several text blocks. A role other than {@code assistant} is sent as {@code user}.
      *
      * @param messages the request messages, system messages included (they are skipped here).
      * @return the Converse messages.
@@ -899,7 +904,7 @@ public class BedrockLlmClient extends AbstractLlmClient {
         List<Map<String, String>> lastContent = null;
         String lastRole = null;
         int skippedBlank = 0;
-        int droppedLeading = 0;
+        boolean openingAdded = false;
         for (final LlmMessage message : messages) {
             if (LlmMessage.ROLE_SYSTEM.equals(message.getRole())) {
                 continue;
@@ -910,8 +915,8 @@ public class BedrockLlmClient extends AbstractLlmClient {
             }
             final String role = LlmMessage.ROLE_ASSISTANT.equals(message.getRole()) ? ROLE_ASSISTANT : ROLE_USER;
             if (result.isEmpty() && ROLE_ASSISTANT.equals(role)) {
-                droppedLeading++;
-                continue;
+                result.add(toConverseMessage(ROLE_USER, new ArrayList<>(List.of(Map.of("text", HISTORY_OPENING_TEXT)))));
+                openingAdded = true;
             }
             if (role.equals(lastRole)) {
                 lastContent.add(Map.of("text", message.getContent()));
@@ -919,17 +924,21 @@ public class BedrockLlmClient extends AbstractLlmClient {
             }
             lastContent = new ArrayList<>();
             lastContent.add(Map.of("text", message.getContent()));
-            final Map<String, Object> converseMessage = new LinkedHashMap<>();
-            converseMessage.put("role", role);
-            converseMessage.put("content", lastContent);
-            result.add(converseMessage);
+            result.add(toConverseMessage(role, lastContent));
             lastRole = role;
         }
-        if ((skippedBlank > 0 || droppedLeading > 0) && logger.isDebugEnabled()) {
-            logger.debug("[LLM:BEDROCK] Normalized messages for Converse. skippedBlank={}, droppedLeadingAssistant={}", skippedBlank,
-                    droppedLeading);
+        if ((skippedBlank > 0 || openingAdded) && logger.isDebugEnabled()) {
+            logger.debug("[LLM:BEDROCK] Normalized messages for Converse. skippedBlank={}, addedOpeningUser={}", skippedBlank,
+                    openingAdded);
         }
         return result;
+    }
+
+    private static Map<String, Object> toConverseMessage(final String role, final List<Map<String, String>> content) {
+        final Map<String, Object> converseMessage = new LinkedHashMap<>();
+        converseMessage.put("role", role);
+        converseMessage.put("content", content);
+        return converseMessage;
     }
 
     /**

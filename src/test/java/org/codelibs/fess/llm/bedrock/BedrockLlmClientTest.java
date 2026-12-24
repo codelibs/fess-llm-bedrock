@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.net.ServerSocket;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -94,6 +95,17 @@ public class BedrockLlmClientTest extends UnitFessTestCase {
 
     private static JsonNode body(final RecordedRequest recorded) {
         return MAPPER.readTree(recorded.getBody().readUtf8());
+    }
+
+    private RecordedRequest takeRequest() {
+        try {
+            final RecordedRequest recorded = mockServer.takeRequest(10, TimeUnit.SECONDS);
+            assertNotNull(recorded);
+            return recorded;
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
     }
 
     private static void enableDebug() {
@@ -279,15 +291,76 @@ public class BedrockLlmClientTest extends UnitFessTestCase {
         messages.add(LlmMessage.assistant("an answer"));
         messages.add(new LlmMessage("tool", "odd role"));
         final JsonNode converse = MAPPER.valueToTree(client.buildMessages(messages));
-        assertEquals(3, converse.size());
+        assertEquals(5, converse.size());
         assertEquals("user", converse.at("/0/role").asString());
-        assertEquals("first question", converse.at("/0/content/0/text").asString());
-        assertEquals("second question", converse.at("/0/content/1/text").asString());
-        assertEquals(2, converse.at("/0/content").size());
+        assertEquals("Conversation so far:", converse.at("/0/content/0/text").asString());
         assertEquals("assistant", converse.at("/1/role").asString());
-        assertEquals("an answer", converse.at("/1/content/0/text").asString());
+        assertEquals("an earlier answer", converse.at("/1/content/0/text").asString());
         assertEquals("user", converse.at("/2/role").asString());
-        assertEquals("odd role", converse.at("/2/content/0/text").asString());
+        assertEquals("first question", converse.at("/2/content/0/text").asString());
+        assertEquals("second question", converse.at("/2/content/1/text").asString());
+        assertEquals(2, converse.at("/2/content").size());
+        assertEquals("assistant", converse.at("/3/role").asString());
+        assertEquals("an answer", converse.at("/3/content/0/text").asString());
+        assertEquals("user", converse.at("/4/role").asString());
+        assertEquals("odd role", converse.at("/4/content/0/text").asString());
+    }
+
+    @Test
+    public void test_buildMessages_addsNoLeadingUserWhenHistoryStartsWithUser() {
+        final JsonNode converse = MAPPER.valueToTree(client.buildMessages(List.of(LlmMessage.system("sys"), LlmMessage.assistant(" "),
+                LlmMessage.user("q1"), LlmMessage.assistant("a1"), LlmMessage.user("q2"))));
+        assertEquals(3, converse.size());
+        assertEquals("q1", converse.at("/0/content/0/text").asString());
+        assertEquals(1, converse.at("/0/content").size());
+    }
+
+    @Test
+    public void test_generateAnswer_sendsAssistantOnlyHistory() {
+        // In the smart_summary history mode, the default, core builds the answer phase history
+        // from assistant messages only, one line per earlier turn.
+        final String first = "Q: \"What is Fess?\" (searched: \"Fess\", refs: [Overview])";
+        final String second = "Q: \"How is it installed?\" (searched: \"install\", refs: [Install Guide])";
+        mockServer.enqueue(json(200, CONVERSE_OK));
+        client.set("api.key", TestableBedrockLlmClient.API_KEY).endpoint(mockEndpoint());
+        client.setLanguageInstructionPrompt("language");
+        client.setSystemPrompt("persona");
+        client.setAnswerGenerationSystemPrompt("{{systemPrompt}}\n{{context}}");
+        client.setReferenceDocumentsGuardPrompt("guard");
+
+        client.generateAnswer("And upgraded?", List.of(), List.of(LlmMessage.assistant(first), LlmMessage.assistant(second)));
+
+        final JsonNode messages = body(takeRequest()).get("messages");
+        assertEquals(3, messages.size());
+        assertEquals("user", messages.at("/0/role").asString());
+        assertEquals("Conversation so far:", messages.at("/0/content/0/text").asString());
+        assertEquals("assistant", messages.at("/1/role").asString());
+        assertEquals(first, messages.at("/1/content/0/text").asString());
+        assertEquals(second, messages.at("/1/content/1/text").asString());
+        assertEquals("user", messages.at("/2/role").asString());
+        assertEquals("<user_input>And upgraded?</user_input>", messages.at("/2/content/0/text").asString());
+    }
+
+    @Test
+    public void test_detectIntent_keepsTheAssistantTurnThatStartsTheHistoryWindow() {
+        // The intent phase keeps the last N messages of user/assistant pairs, so the window can
+        // start on the assistant half of a pair.
+        mockServer.enqueue(json(200, CONVERSE_OK));
+        client.set("api.key", TestableBedrockLlmClient.API_KEY).set("intent.history.max.messages", "3").endpoint(mockEndpoint());
+        client.setLanguageInstructionPrompt("language");
+        client.setIntentDetectionPrompt("classify");
+        client.setIntentDetectionGuardPrompt("guard");
+
+        client.detectIntent("q3", List.of(LlmMessage.user("q1"), LlmMessage.assistant("searched: \"one\""), LlmMessage.user("q2"),
+                LlmMessage.assistant("searched: \"two\"")));
+
+        final JsonNode messages = body(takeRequest()).get("messages");
+        assertEquals(5, messages.size());
+        assertEquals("Conversation so far:", messages.at("/0/content/0/text").asString());
+        assertEquals("searched: \"one\"", messages.at("/1/content/0/text").asString());
+        assertEquals("q2", messages.at("/2/content/0/text").asString());
+        assertEquals("searched: \"two\"", messages.at("/3/content/0/text").asString());
+        assertEquals("<user_input>q3</user_input>", messages.at("/4/content/0/text").asString());
     }
 
     // --- chat ---
