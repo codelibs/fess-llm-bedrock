@@ -600,9 +600,10 @@ public class BedrockEmbeddingClient extends AbstractEmbeddingClient {
                     BedrockRetry.parseRetryAfterSeconds(retryAfter != null ? retryAfter.getValue() : null));
         }
         final String message = "Bedrock API error: " + statusCode + " " + response.getReasonPhrase() + " (" + rendered + ")";
-        // Bad or expired credentials and no access to the model (403, 401 from a gateway) or an unknown
-        // model (404) reject the caller, not the texts, which can be embedded once that is fixed.
-        if (statusCode == 401 || statusCode == 403 || statusCode == 404) {
+        // Bad or expired credentials and no access to the model (403, 401 from a gateway), an empty
+        // balance (402, from a gateway) or an unknown model (404) reject the caller, not the texts,
+        // which can be embedded once that is fixed.
+        if (statusCode == 401 || statusCode == 402 || statusCode == 403 || statusCode == 404) {
             return new RetryableEmbeddingException(message);
         }
         return new EmbeddingException(message);

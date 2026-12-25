@@ -363,7 +363,7 @@ public class BedrockEmbeddingClientTest extends UnitFessTestCase {
     @Test
     public void test_rejectedCallerOrModelIsRetryable() {
         client.set("api.key", TestableBedrockEmbeddingClient.API_KEY).endpoint(mockEndpoint());
-        for (final int status : new int[] { 401, 403, 404 }) {
+        for (final int status : new int[] { 401, 402, 403, 404 }) {
             mockServer.enqueue(new MockResponse().setResponseCode(status).setBody("{\"message\":\"denied\"}"));
             try {
                 client.embedDocuments(List.of("x"));
@@ -372,7 +372,7 @@ public class BedrockEmbeddingClientTest extends UnitFessTestCase {
                 assertTrue(e.getMessage(), e.getMessage().contains(String.valueOf(status)));
             }
         }
-        assertEquals("a rejection is not retried", 3, mockServer.getRequestCount());
+        assertEquals("a rejection is not retried", 4, mockServer.getRequestCount());
     }
 
     @Test
