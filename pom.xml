@@ -204,6 +204,14 @@
 			<groupId>software.amazon.awssdk</groupId>
 			<artifactId>apache5-client</artifactId>
 			<version>${s3.version}</version>
+			<exclusions>
+				<!-- The SDK's httpcore5 is older than the httpclient5 Fess ships needs. Take the
+				     version that comes with that httpclient5, which is what the war provides. -->
+				<exclusion>
+					<groupId>org.apache.httpcomponents.core5</groupId>
+					<artifactId>httpcore5</artifactId>
+				</exclusion>
+			</exclusions>
 		</dependency>
 		<!-- Test only, never shaded: the official Bedrock Runtime client is the reference the SigV4
 		     signature of BedrockAuth is compared with (BedrockAuthOfficialClientTest). -->
